@@ -3,6 +3,7 @@ const router = express.Router();
 const Lancamentos = require('../models/lancamentos');
 const Cartoes = require('../models/cartoes');
 const Usuarios = require('../models/usuarios');
+const Investimentos = require('../models/investimentos');
 const { Op } = require('sequelize');
 const auth = require("../middleware/auth");
 const bcrypt = require("bcrypt");
@@ -419,6 +420,245 @@ router.get('/cambio', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Erro ao buscar câmbio" });
+  }
+});
+
+// 📌 CRIAR INVESTIMENTO
+router.post('/investimentos', async (req, res) => {
+  try {
+
+    const {
+      descricao,
+      valor_inicial,
+      percentual_cdi,
+      data_inicio,
+      cartoesId
+    } = req.body;
+
+    if (
+      !descricao ||
+      !valor_inicial ||
+      !percentual_cdi ||
+      !cartoesId
+    ) {
+      return res.status(400).json({
+        error: "Campos obrigatórios faltando"
+      });
+    }
+
+    // 🔥 verifica se cartão pertence ao usuário
+    const cartao = await Cartoes.findOne({
+      where: {
+        id: cartoesId,
+        usuarioId: req.usuarioId
+      }
+    });
+
+    if (!cartao) {
+      return res.status(404).json({
+        error: "Cartão não encontrado"
+      });
+    }
+
+    const investimento = await Investimentos.create({
+      descricao,
+      valor_inicial,
+      percentual_cdi,
+      data_inicio: data_inicio || new Date(),
+      usuarioId: req.usuarioId,
+      cartoesId
+    });
+
+    res.status(201).json(investimento);
+
+  } catch (err) {
+    res.status(500).json({
+      error: err.message
+    });
+  }
+});
+
+
+
+// 📌 ATUALIZAR INVESTIMENTO
+router.put('/investimentos/:id', async (req, res) => {
+
+  try {
+
+    const id = req.params.id;
+
+    const {
+      valor,
+      operacao,
+      percentual_cdi,
+      descricao,
+      ativo,
+      cartoesId
+    } = req.body;
+
+    const investimento = await Investimentos.findOne({
+      where: {
+        id,
+        usuarioId: req.usuarioId
+      }
+    });
+
+    if (!investimento) {
+      return res.status(404).json({
+        error: "Investimento não encontrado"
+      });
+    }
+
+    // 🔥 adicionar/remover dinheiro
+    if (valor && operacao) {
+
+      const valorAtual = Number(investimento.valor_inicial);
+
+      // 🔥 ADICIONAR
+      if (operacao === 'adicionar') {
+
+        investimento.valor_inicial =
+          valorAtual + Number(valor);
+      }
+
+      // 🔥 REMOVER
+      if (operacao === 'remover') {
+
+        const novoValor =
+          valorAtual - Number(valor);
+
+        if (novoValor < 0) {
+
+          return res.status(400).json({
+            error: "Saldo insuficiente"
+          });
+        }
+
+        investimento.valor_inicial = novoValor;
+      }
+    }
+
+    // 🔥 atualizar CDI
+    if (percentual_cdi) {
+      investimento.percentual_cdi = percentual_cdi;
+    }
+
+    // 🔥 atualizar descrição
+    if (descricao) {
+      investimento.descricao = descricao;
+    }
+
+    // 🔥 atualizar ativo
+    if (typeof ativo === 'boolean') {
+      investimento.ativo = ativo;
+    }
+
+    // 🔥 trocar cartão
+    if (cartoesId) {
+
+      const cartao = await Cartoes.findOne({
+        where: {
+          id: cartoesId,
+          usuarioId: req.usuarioId
+        }
+      });
+
+      if (!cartao) {
+        return res.status(404).json({
+          error: "Cartão não encontrado"
+        });
+      }
+
+      investimento.cartoesId = cartoesId;
+    }
+
+    await investimento.save();
+
+    res.json(investimento);
+
+  } catch (err) {
+
+    res.status(500).json({
+      error: err.message
+    });
+  }
+});
+
+
+
+// 📌 DELETAR INVESTIMENTO
+router.delete('/investimentos/:id', async (req, res) => {
+
+  try {
+
+    const deletado = await Investimentos.destroy({
+      where: {
+        id: req.params.id,
+        usuarioId: req.usuarioId
+      }
+    });
+
+    if (!deletado) {
+
+      return res.status(404).json({
+        error: "Investimento não encontrado"
+      });
+    }
+
+    res.json({
+      message: "Investimento deletado com sucesso"
+    });
+
+  } catch (err) {
+
+    res.status(500).json({
+      error: err.message
+    });
+  }
+});
+
+
+
+// 📌 LISTAR INVESTIMENTOS
+router.get('/investimentos', async (req, res) => {
+
+  try {
+
+    const { cartoes } = req.query;
+
+    let where = {
+      usuarioId: req.usuarioId
+    };
+
+    // 🔥 filtrar por cartão
+    if (cartoes) {
+      where.cartoesId = cartoes;
+    }
+
+    const investimentos = await Investimentos.findAll({
+      where,
+      include: Cartoes,
+      order: [['id', 'DESC']]
+    });
+
+    // 🔥 total investido
+    let totalInvestido = 0;
+
+    investimentos.forEach(item => {
+      totalInvestido += Number(item.valor_inicial) || 0;
+    });
+
+    res.json({
+      total: investimentos.length,
+      totalInvestido,
+      dados: investimentos
+    });
+
+  } catch (err) {
+
+    res.status(500).json({
+      error: err.message
+    });
   }
 });
 
