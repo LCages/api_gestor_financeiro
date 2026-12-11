@@ -2,6 +2,7 @@ const sequelize = require('./config/database');
 
 require('./models/cartoes');
 require('./models/lancamentos');
+require('./models/orcamentos');
 
 //sequelize.sync({ force: true });
 

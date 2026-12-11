@@ -3,8 +3,12 @@ const router = express.Router();
 const Lancamentos = require('../models/lancamentos');
 const Cartoes = require('../models/cartoes');
 const Usuarios = require('../models/usuarios');
-const Investimentos = require('../models/investimentos');
+const Orcamentos = require('../models/orcamentos');
 const { Op } = require('sequelize');
+
+Orcamentos.sync().catch((err) => {
+  console.error('Erro ao sincronizar tabela Orcamentos:', err.message);
+});
 const auth = require("../middleware/auth");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
@@ -130,6 +134,40 @@ router.get('/cartoes', async (req, res) => {
 
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 📌 ATUALIZAR CARTÃO
+router.put('/cartoes/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { nome, cor, moeda } = req.body;
+
+    if (!nome || !String(nome).trim()) {
+      return res.status(400).json({ error: "Nome é obrigatório" });
+    }
+
+    const cartao = await Cartoes.findOne({
+      where: {
+        id,
+        usuarioId: req.usuarioId
+      }
+    });
+
+    if (!cartao) {
+      return res.status(404).json({ error: "Cartão não encontrado" });
+    }
+
+    await cartao.update({
+      nome: String(nome).trim(),
+      cor: cor || cartao.cor,
+      moeda: moeda || cartao.moeda
+    });
+
+    res.json(cartao);
+
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -423,242 +461,72 @@ router.get('/cambio', async (req, res) => {
   }
 });
 
-// 📌 CRIAR INVESTIMENTO
-router.post('/investimentos', async (req, res) => {
+// 📌 ORÇAMENTOS / TETOS POR CATEGORIA
+router.get('/orcamentos', async (req, res) => {
   try {
-
-    const {
-      descricao,
-      valor_inicial,
-      percentual_cdi,
-      data_inicio,
-      cartoesId
-    } = req.body;
-
-    if (
-      !descricao ||
-      !valor_inicial ||
-      !percentual_cdi ||
-      !cartoesId
-    ) {
-      return res.status(400).json({
-        error: "Campos obrigatórios faltando"
-      });
-    }
-
-    // 🔥 verifica se cartão pertence ao usuário
-    const cartao = await Cartoes.findOne({
-      where: {
-        id: cartoesId,
-        usuarioId: req.usuarioId
-      }
+    const lista = await Orcamentos.findAll({
+      where: { usuarioId: req.usuarioId },
+      order: [['categoria', 'ASC']]
     });
-
-    if (!cartao) {
-      return res.status(404).json({
-        error: "Cartão não encontrado"
-      });
-    }
-
-    const investimento = await Investimentos.create({
-      descricao,
-      valor_inicial,
-      percentual_cdi,
-      data_inicio: data_inicio || new Date(),
-      usuarioId: req.usuarioId,
-      cartoesId
-    });
-
-    res.status(201).json(investimento);
-
+    res.json(lista);
   } catch (err) {
-    res.status(500).json({
-      error: err.message
-    });
+    res.status(500).json({ error: err.message });
   }
 });
 
-
-
-// 📌 ATUALIZAR INVESTIMENTO
-router.put('/investimentos/:id', async (req, res) => {
-
+router.put('/orcamentos', async (req, res) => {
   try {
+    const { categoria, limite, moeda } = req.body;
+    const limiteNum = Number(limite);
 
-    const id = req.params.id;
+    if (!categoria) {
+      return res.status(400).json({ error: "Categoria é obrigatória" });
+    }
 
-    const {
-      valor,
-      operacao,
-      percentual_cdi,
-      descricao,
-      ativo,
-      cartoesId
-    } = req.body;
+    if (!Number.isFinite(limiteNum) || limiteNum <= 0) {
+      return res.status(400).json({ error: "Limite deve ser maior que zero" });
+    }
 
-    const investimento = await Investimentos.findOne({
+    const existente = await Orcamentos.findOne({
       where: {
-        id,
-        usuarioId: req.usuarioId
+        usuarioId: req.usuarioId,
+        categoria
       }
     });
 
-    if (!investimento) {
-      return res.status(404).json({
-        error: "Investimento não encontrado"
+    if (existente) {
+      await existente.update({
+        limite: limiteNum,
+        moeda: moeda || existente.moeda || 'BRL'
       });
+      return res.json(existente);
     }
 
-    // 🔥 adicionar/remover dinheiro
-    if (valor && operacao) {
-
-      const valorAtual = Number(investimento.valor_inicial);
-
-      // 🔥 ADICIONAR
-      if (operacao === 'adicionar') {
-
-        investimento.valor_inicial =
-          valorAtual + Number(valor);
-      }
-
-      // 🔥 REMOVER
-      if (operacao === 'remover') {
-
-        const novoValor =
-          valorAtual - Number(valor);
-
-        if (novoValor < 0) {
-
-          return res.status(400).json({
-            error: "Saldo insuficiente"
-          });
-        }
-
-        investimento.valor_inicial = novoValor;
-      }
-    }
-
-    // 🔥 atualizar CDI
-    if (percentual_cdi) {
-      investimento.percentual_cdi = percentual_cdi;
-    }
-
-    // 🔥 atualizar descrição
-    if (descricao) {
-      investimento.descricao = descricao;
-    }
-
-    // 🔥 atualizar ativo
-    if (typeof ativo === 'boolean') {
-      investimento.ativo = ativo;
-    }
-
-    // 🔥 trocar cartão
-    if (cartoesId) {
-
-      const cartao = await Cartoes.findOne({
-        where: {
-          id: cartoesId,
-          usuarioId: req.usuarioId
-        }
-      });
-
-      if (!cartao) {
-        return res.status(404).json({
-          error: "Cartão não encontrado"
-        });
-      }
-
-      investimento.cartoesId = cartoesId;
-    }
-
-    await investimento.save();
-
-    res.json(investimento);
-
-  } catch (err) {
-
-    res.status(500).json({
-      error: err.message
-    });
-  }
-});
-
-
-
-// 📌 DELETAR INVESTIMENTO
-router.delete('/investimentos/:id', async (req, res) => {
-
-  try {
-
-    const deletado = await Investimentos.destroy({
-      where: {
-        id: req.params.id,
-        usuarioId: req.usuarioId
-      }
-    });
-
-    if (!deletado) {
-
-      return res.status(404).json({
-        error: "Investimento não encontrado"
-      });
-    }
-
-    res.json({
-      message: "Investimento deletado com sucesso"
-    });
-
-  } catch (err) {
-
-    res.status(500).json({
-      error: err.message
-    });
-  }
-});
-
-
-
-// 📌 LISTAR INVESTIMENTOS
-router.get('/investimentos', async (req, res) => {
-
-  try {
-
-    const { cartoes } = req.query;
-
-    let where = {
+    const novo = await Orcamentos.create({
+      categoria,
+      limite: limiteNum,
+      moeda: moeda || 'BRL',
       usuarioId: req.usuarioId
-    };
-
-    // 🔥 filtrar por cartão
-    if (cartoes) {
-      where.cartoesId = cartoes;
-    }
-
-    const investimentos = await Investimentos.findAll({
-      where,
-      include: Cartoes,
-      order: [['id', 'DESC']]
     });
 
-    // 🔥 total investido
-    let totalInvestido = 0;
-
-    investimentos.forEach(item => {
-      totalInvestido += Number(item.valor_inicial) || 0;
-    });
-
-    res.json({
-      total: investimentos.length,
-      totalInvestido,
-      dados: investimentos
-    });
-
+    res.status(201).json(novo);
   } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
 
-    res.status(500).json({
-      error: err.message
+router.delete('/orcamentos/:categoria', async (req, res) => {
+  try {
+    const categoria = decodeURIComponent(req.params.categoria);
+    await Orcamentos.destroy({
+      where: {
+        usuarioId: req.usuarioId,
+        categoria
+      }
     });
+    res.json({ message: "Orçamento removido com sucesso" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
