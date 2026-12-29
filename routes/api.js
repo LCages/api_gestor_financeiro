@@ -16,13 +16,17 @@ const JWT_SECRET = process.env.JWT_SECRET;
 
 router.post("/register", async (req, res) => {
   const { nome, email, senha } = req.body;
+  const emailLimpo = typeof email === "string" ? email.trim().toLowerCase() : "";
+  const nomeLimpo = typeof nome === "string" ? nome.trim() : "";
 
-  if (!nome || !email || !senha) {
+  if (!nomeLimpo || !emailLimpo || !senha) {
     return res.status(400).json({ error: "Preencha todos os campos" });
   }
 
   try {
-    const existe = await Usuarios.findOne({ where: { email } });
+    const existe = await Usuarios.findOne({
+      where: { email: { [Op.iLike]: emailLimpo } }
+    });
 
     if (existe) {
       return res.status(400).json({ error: "Email já cadastrado" });
@@ -31,8 +35,8 @@ router.post("/register", async (req, res) => {
     const senhaHash = await bcrypt.hash(senha, 10);
 
     const usuario = await Usuarios.create({
-      nome,
-      email,
+      nome: nomeLimpo,
+      email: emailLimpo,
       senha: senhaHash
     });
 
@@ -52,13 +56,16 @@ router.post("/register", async (req, res) => {
 
 router.post("/login", async (req, res) => {
   const { email, senha } = req.body;
+  const emailLimpo = typeof email === "string" ? email.trim().toLowerCase() : "";
 
-  if (!email || !senha) {
+  if (!emailLimpo || !senha) {
     return res.status(400).json({ error: "Preencha email e senha" });
   }
 
   try {
-    const usuario = await Usuarios.findOne({ where: { email } });
+    const usuario = await Usuarios.findOne({
+      where: { email: { [Op.iLike]: emailLimpo } }
+    });
 
     if (!usuario) {
       return res.status(400).json({ error: "Usuário não encontrado" });
@@ -568,10 +575,10 @@ router.put('/perfil', async (req, res) => {
       return res.status(400).json({ error: "Informe um e-mail válido" });
     }
 
-    if (emailLimpo !== usuario.email) {
+    if (emailLimpo !== (usuario.email || "").toLowerCase()) {
       const emUso = await Usuarios.findOne({
         where: {
-          email: emailLimpo,
+          email: { [Op.iLike]: emailLimpo },
           id: { [Op.ne]: req.usuarioId }
         }
       });
