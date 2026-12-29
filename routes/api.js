@@ -4,11 +4,30 @@ const Lancamentos = require('../models/lancamentos');
 const Cartoes = require('../models/cartoes');
 const Usuarios = require('../models/usuarios');
 const Orcamentos = require('../models/orcamentos');
+const Moedas = require('../models/moedas');
 const { Op } = require('sequelize');
+
+const MOEDAS_PERMITIDAS = [
+  'USD', 'EUR', 'JPY', 'GBP', 'CNY', 'CHF', 'AUD', 'CAD', 'HKD', 'SGD', 'BRL'
+];
 
 Orcamentos.sync().catch((err) => {
   console.error('Erro ao sincronizar tabela Orcamentos:', err.message);
 });
+Moedas.sync().catch((err) => {
+  console.error('Erro ao sincronizar tabela Moedas:', err.message);
+});
+
+async function garantirMoedaUsuario(usuarioId, codigo) {
+  const cod = String(codigo || 'BRL').toUpperCase();
+  if (!MOEDAS_PERMITIDAS.includes(cod)) return;
+  const existe = await Moedas.findOne({ where: { usuarioId, codigo: cod } });
+  if (existe) return;
+  const total = await Moedas.count({ where: { usuarioId } });
+  if (total < 5) {
+    await Moedas.create({ usuarioId, codigo: cod });
+  }
+}
 const auth = require("../middleware/auth");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
@@ -110,18 +129,28 @@ router.use(auth);
 // 📌 CRIAR CARTÃO
 router.post('/cartoes', async (req, res) => {
   try {
-    const { nome, cor, moeda} = req.body;
+    const { nome, cor, moeda } = req.body;
 
     if (!nome) {
       return res.status(400).json({ error: "Nome é obrigatório" });
     }
 
+    const totalCartoes = await Cartoes.count({
+      where: { usuarioId: req.usuarioId }
+    });
+
+    if (totalCartoes >= 5) {
+      return res.status(400).json({ error: "Limite máximo de 5 cartões atingido" });
+    }
+
     const cartoes = await Cartoes.create({
       nome,
       cor,
-      moeda,
+      moeda: moeda || 'BRL',
       usuarioId: req.usuarioId
     });
+
+    await garantirMoedaUsuario(req.usuarioId, cartoes.moeda);
 
     res.status(201).json(cartoes);
 
@@ -172,6 +201,8 @@ router.put('/cartoes/:id', async (req, res) => {
       cor: cor || cartao.cor,
       moeda: moeda || cartao.moeda
     });
+
+    await garantirMoedaUsuario(req.usuarioId, cartao.moeda);
 
     res.json(cartao);
 
@@ -640,6 +671,90 @@ router.put('/perfil/senha', async (req, res) => {
     await usuario.update({ senha: novaHash });
 
     res.json({ message: "Senha alterada com sucesso" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 📌 MOEDAS DO USUÁRIO (MÁXIMO 5)
+router.get('/moedas', async (req, res) => {
+  try {
+    let lista = await Moedas.findAll({
+      where: { usuarioId: req.usuarioId },
+      order: [['id', 'ASC']]
+    });
+
+    if (lista.length === 0) {
+      const iniciais = ['BRL', 'USD', 'EUR'];
+      for (const codigo of iniciais) {
+        await Moedas.create({ usuarioId: req.usuarioId, codigo });
+      }
+      lista = await Moedas.findAll({
+        where: { usuarioId: req.usuarioId },
+        order: [['id', 'ASC']]
+      });
+    }
+
+    res.json(lista);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/moedas', async (req, res) => {
+  try {
+    const codigo = String(req.body?.codigo || '').toUpperCase().trim();
+
+    if (!MOEDAS_PERMITIDAS.includes(codigo)) {
+      return res.status(400).json({ error: "Moeda não suportada" });
+    }
+
+    const existe = await Moedas.findOne({
+      where: { usuarioId: req.usuarioId, codigo }
+    });
+    if (existe) {
+      return res.json(existe);
+    }
+
+    const total = await Moedas.count({ where: { usuarioId: req.usuarioId } });
+    if (total >= 5) {
+      return res.status(400).json({ error: "Limite máximo de 5 moedas atingido" });
+    }
+
+    const nova = await Moedas.create({
+      usuarioId: req.usuarioId,
+      codigo
+    });
+
+    res.status(201).json(nova);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/moedas/:codigo', async (req, res) => {
+  try {
+    const codigo = String(req.params.codigo || '').toUpperCase().trim();
+
+    const total = await Moedas.count({ where: { usuarioId: req.usuarioId } });
+    if (total <= 1) {
+      return res.status(400).json({ error: "Você precisa manter pelo menos 1 moeda ativa" });
+    }
+
+    const emUso = await Cartoes.count({
+      where: { usuarioId: req.usuarioId, moeda: codigo }
+    });
+    if (emUso > 0) {
+      return res.status(400).json({
+        error: `Não é possível remover ${codigo}: existe cartão vinculado a esta moeda`
+      });
+    }
+
+    await Moedas.destroy({
+      where: { usuarioId: req.usuarioId, codigo }
+    });
+
+    res.json({ message: "Moeda removida com sucesso" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
