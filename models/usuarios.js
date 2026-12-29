@@ -20,6 +20,10 @@ const Usuarios = sequelize.define('Usuarios', {
     type: DataTypes.STRING,
     allowNull: false
   },
+  telefone: {
+    type: DataTypes.STRING(30),
+    allowNull: true
+  },
   criado_em: {
     type: DataTypes.DATE,
     defaultValue: DataTypes.NOW

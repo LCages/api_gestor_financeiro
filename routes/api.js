@@ -40,7 +40,8 @@ router.post("/register", async (req, res) => {
       usuario: {
         id: usuario.id,
         nome: usuario.nome,
-        email: usuario.email
+        email: usuario.email,
+        telefone: usuario.telefone || ""
       }
     });
 
@@ -79,7 +80,8 @@ router.post("/login", async (req, res) => {
       usuario: {
         id: usuario.id,
         nome: usuario.nome,
-        email: usuario.email
+        email: usuario.email,
+        telefone: usuario.telefone || ""
       },
       token
     });
@@ -525,6 +527,112 @@ router.delete('/orcamentos/:categoria', async (req, res) => {
       }
     });
     res.json({ message: "Orçamento removido com sucesso" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 📌 PERFIL DO USUÁRIO (GET / PUT EMAIL & TELEFONE / PUT SENHA)
+router.get('/perfil', async (req, res) => {
+  try {
+    const usuario = await Usuarios.findByPk(req.usuarioId, {
+      attributes: ['id', 'nome', 'email', 'telefone']
+    });
+    if (!usuario) {
+      return res.status(404).json({ error: "Usuário não encontrado" });
+    }
+    res.json({
+      usuario: {
+        id: usuario.id,
+        nome: usuario.nome,
+        email: usuario.email,
+        telefone: usuario.telefone || ""
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/perfil', async (req, res) => {
+  try {
+    const { nome, email, telefone } = req.body;
+    const usuario = await Usuarios.findByPk(req.usuarioId);
+
+    if (!usuario) {
+      return res.status(404).json({ error: "Usuário não encontrado" });
+    }
+
+    const emailLimpo = typeof email === "string" ? email.trim().toLowerCase() : usuario.email;
+    if (!emailLimpo || !emailLimpo.includes("@")) {
+      return res.status(400).json({ error: "Informe um e-mail válido" });
+    }
+
+    if (emailLimpo !== usuario.email) {
+      const emUso = await Usuarios.findOne({
+        where: {
+          email: emailLimpo,
+          id: { [Op.ne]: req.usuarioId }
+        }
+      });
+      if (emUso) {
+        return res.status(400).json({ error: "Este e-mail já está em uso" });
+      }
+    }
+
+    const nomeLimpo =
+      typeof nome === "string" && nome.trim() ? nome.trim() : usuario.nome;
+    const telefoneLimpo =
+      telefone === undefined
+        ? usuario.telefone
+        : String(telefone || "").trim() || null;
+
+    await usuario.update({
+      nome: nomeLimpo,
+      email: emailLimpo,
+      telefone: telefoneLimpo
+    });
+
+    res.json({
+      message: "Perfil atualizado com sucesso",
+      usuario: {
+        id: usuario.id,
+        nome: usuario.nome,
+        email: usuario.email,
+        telefone: usuario.telefone || ""
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.put('/perfil/senha', async (req, res) => {
+  try {
+    const { senhaAtual, novaSenha } = req.body;
+
+    if (!senhaAtual || !novaSenha) {
+      return res.status(400).json({ error: "Preencha a senha atual e a nova senha" });
+    }
+
+    if (String(novaSenha).length < 6) {
+      return res.status(400).json({ error: "A nova senha deve ter no mínimo 6 caracteres" });
+    }
+
+    const usuario = await Usuarios.findByPk(req.usuarioId);
+    if (!usuario) {
+      return res.status(404).json({ error: "Usuário não encontrado" });
+    }
+
+    const senhaValida = await bcrypt.compare(senhaAtual, usuario.senha);
+    if (!senhaValida) {
+      return res.status(400).json({ error: "Senha atual incorreta" });
+    }
+
+    const novaHash = await bcrypt.hash(novaSenha, 10);
+    await usuario.update({ senha: novaHash });
+
+    res.json({ message: "Senha alterada com sucesso" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
